@@ -1,0 +1,53 @@
+# ArgoCD Notifications — Slack integration
+# Apply to argocd namespace: kubectl apply -n argocd -f notifications-config.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-notifications-cm
+  namespace: argocd
+data:
+  # Slack message templates
+  template.app-sync-succeeded: |
+    message: |
+      :white_check_mark: *{{.app.metadata.name}}* synced successfully
+      Revision: `{{.app.status.sync.revision | truncate 8}}`
+      Environment: `{{.app.metadata.labels.env}}`
+
+  template.app-sync-failed: |
+    message: |
+      :x: *{{.app.metadata.name}}* sync FAILED
+      Revision: `{{.app.status.sync.revision | truncate 8}}`
+      Error: `{{.app.status.conditions | map "message" | join ", "}}`
+
+  template.app-health-degraded: |
+    message: |
+      :warning: *{{.app.metadata.name}}* health DEGRADED
+      Status: `{{.app.status.health.status}}`
+      Message: `{{.app.status.health.message}}`
+
+  # Triggers: when to send which template
+  trigger.on-sync-succeeded: |
+    - when: app.status.operationState.phase in ['Succeeded']
+      send: [app-sync-succeeded]
+
+  trigger.on-sync-failed: |
+    - when: app.status.operationState.phase in ['Error', 'Failed']
+      send: [app-sync-failed]
+
+  trigger.on-health-degraded: |
+    - when: app.status.health.status == 'Degraded'
+      send: [app-health-degraded]
+
+---
+# Secret with Slack webhook (base64-encoded)
+# kubectl create secret generic argocd-notifications-secret \
+#   --from-literal=slack-token=xoxb-YOUR-TOKEN \
+#   -n argocd
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argocd-notifications-secret
+  namespace: argocd
+type: Opaque
+stringData:
+  slack-token: "REPLACE_WITH_SLACK_BOT_TOKEN"

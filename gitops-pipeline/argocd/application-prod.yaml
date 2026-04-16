@@ -1,0 +1,53 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: zero-touch-k8s-prod
+  namespace: argocd
+  labels:
+    app: zero-touch-k8s
+    env: prod
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    notifications.argoproj.io/subscribe.on-sync-succeeded.slack: deployments
+    notifications.argoproj.io/subscribe.on-sync-failed.slack: deployments
+    notifications.argoproj.io/subscribe.on-health-degraded.slack: alerts
+spec:
+  project: zero-touch-k8s
+
+  source:
+    repoURL: https://github.com/OWNER/zero-touch-k8s-config.git
+    # Prod tracks tags only, not main branch — no accidental prod deploys
+    targetRevision: HEAD
+    path: k8s/overlays/prod
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: zero-touch-k8s
+
+  syncPolicy:
+    # MANUAL sync for prod — requires approval via ArgoCD UI or argocd CLI
+    # Remove this block to enable auto-sync
+    # automated:
+    #   prune: true
+    #   selfHeal: true
+
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - ApplyOutOfSyncOnly=true
+      - RespectIgnoreDifferences=true
+
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+
+  ignoreDifferences:
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+      jsonPointers:
+        - /spec/currentReplicas

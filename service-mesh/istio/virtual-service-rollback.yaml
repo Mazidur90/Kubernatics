@@ -1,0 +1,30 @@
+# ── ROLLBACK: 100% to v1 ──────────────────────────────────────────────────────
+# Apply IMMEDIATELY when error rate exceeds threshold.
+# One command, zero downtime:
+#   kubectl apply -f virtual-service-rollback.yaml
+#
+# Or via the automated rollback script:
+#   ./scripts/rollback.sh
+
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: backend
+  namespace: canary-demo
+  annotations:
+    canary/phase: "rollback"
+    canary/rolled-back-at: "TIMESTAMP"
+spec:
+  hosts:
+    - backend
+  http:
+    - route:
+        - destination:
+            host: backend
+            subset: v1
+          weight: 100
+      timeout: 3s
+      retries:
+        attempts: 3
+        perTryTimeout: 1s
+        retryOn: "gateway-error,connect-failure,retriable-4xx"

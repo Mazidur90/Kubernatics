@@ -1,0 +1,62 @@
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: canary-demo-alertmanager
+  namespace: canary-demo
+  labels:
+    alertmanagerConfig: example
+spec:
+  route:
+    groupBy: ['alertname']
+    groupWait: 10s
+    groupInterval: 10s
+    repeatInterval: 1h
+    receiver: 'slack-notifications'
+    routes:
+    - matchers:
+      - name: severity
+        value: critical
+        matchType: =
+      receiver: 'email-notifications'
+    - matchers:
+      - name: component
+        value: canary
+        matchType: =
+      receiver: 'canary-webhook'
+  receivers:
+  - name: 'slack-notifications'
+    slackConfigs:
+    - apiURL: 'https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK'
+      channel: '#alerts'
+      title: '{{ .GroupLabels.alertname }}'
+      text: '{{ .CommonAnnotations.description }}'
+      color: '{{ if eq .CommonLabels.severity "critical" }}danger{{ else if eq .CommonLabels.severity "warning" }}warning{{ else }}good{{ end }}'
+  - name: 'email-notifications'
+    emailConfigs:
+    - to: 'admin@kubernatics.com'
+      from: 'alertmanager@kubernatics.com'
+      smarthost: 'smtp.gmail.com:587'
+      authUsername: 'your-email@gmail.com'
+      authPassword: 'your-app-password'
+      requireTLS: true
+      headers:
+        subject: '{{ .GroupLabels.alertname }} - {{ .CommonLabels.severity | title }}'
+      body: |
+        {{ .CommonAnnotations.summary }}
+
+        {{ .CommonAnnotations.description }}
+
+        Labels:
+        {{ range .GroupLabels.SortedPairs }}{{ .Name }} = {{ .Value }}
+        {{ end }}
+
+        Annotations:
+        {{ range .CommonAnnotations.SortedPairs }}{{ .Name }} = {{ .Value }}
+        {{ end }}
+  - name: 'canary-webhook'
+    webhookConfigs:
+    - url: 'http://canary-controller.canary-demo.svc.cluster.local:8080/webhook'
+      httpConfig:
+        bearerTokenSecret:
+          name: canary-controller-secret
+          key: token

@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: zero-touch-k8s
+data:
+  APP_ENV: production

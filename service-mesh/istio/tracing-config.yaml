@@ -1,0 +1,27 @@
+apiVersion: telemetry.istio.io/v1alpha1
+kind: Telemetry
+metadata:
+  name: tracing
+  namespace: canary-demo
+spec:
+  tracing:
+  - providers:
+    - name: jaeger
+    randomSamplingPercentage: 100.0
+---
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+metadata:
+  name: tracing-config
+  namespace: canary-demo
+spec:
+  meshConfig:
+    extensionProviders:
+    - name: jaeger
+      jaeger:
+        service: jaeger.canary-demo.svc.cluster.local
+        port: 14268
+  values:
+    pilot:
+      env:
+        PILOT_TRACE_SAMPLING: "100.0"

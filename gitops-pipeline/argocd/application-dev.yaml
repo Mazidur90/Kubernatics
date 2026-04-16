@@ -1,0 +1,54 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: zero-touch-k8s-dev
+  namespace: argocd
+  labels:
+    app: zero-touch-k8s
+    env: dev
+  # Cascade delete: removing this Application object also removes all K8s resources it created
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    # Notify Slack on sync events (requires argocd-notifications)
+    notifications.argoproj.io/subscribe.on-sync-succeeded.slack: deployments
+    notifications.argoproj.io/subscribe.on-sync-failed.slack: deployments
+spec:
+  project: zero-touch-k8s
+
+  source:
+    repoURL: https://github.com/OWNER/zero-touch-k8s-config.git
+    targetRevision: main
+    path: k8s/overlays/dev
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: zero-touch-k8s-dev
+
+  syncPolicy:
+    # AUTO SYNC: ArgoCD polls every 3 minutes and syncs on any diff
+    automated:
+      prune: true          # Remove resources deleted from Git
+      selfHeal: true       # Revert manual kubectl changes (drift correction)
+      allowEmpty: false    # Never sync to empty state
+
+    syncOptions:
+      - CreateNamespace=true    # Create namespace if missing
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true          # Delete old resources after new ones are healthy
+      - ApplyOutOfSyncOnly=true # Only apply changed resources (faster sync)
+
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+
+  # Health checks: only mark Application healthy when all resources are healthy
+  ignoreDifferences:
+    # Ignore HPA's current replica count (managed by autoscaler)
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+      jsonPointers:
+        - /spec/currentReplicas

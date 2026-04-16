@@ -1,0 +1,110 @@
+{
+  "title": "Canary Deployment Dashboard",
+  "uid": "canary-demo",
+  "tags": ["istio", "canary"],
+  "time": { "from": "now-30m", "to": "now" },
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Traffic Split (RPS by version)",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "canary:rps:5m",
+          "legendFormat": "{{destination_workload}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "fillOpacity": 20, "lineWidth": 2 }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "backend-v1" },
+            "properties": [{ "id": "color", "value": { "fixedColor": "#4caf50" } }] },
+          { "matcher": { "id": "byName", "options": "backend-v2" },
+            "properties": [{ "id": "color", "value": { "fixedColor": "#ff9800" } }] }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "title": "Error Rate by Version",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "1 - canary:request_success_rate:5m",
+          "legendFormat": "{{destination_workload}} error rate"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "steps": [
+              { "value": 0, "color": "green" },
+              { "value": 0.01, "color": "yellow" },
+              { "value": 0.05, "color": "red" }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "p99 Latency by Version",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "canary:request_duration_p99:5m",
+          "legendFormat": "{{destination_workload}} p99"
+        },
+        {
+          "expr": "canary:request_duration_p95:5m",
+          "legendFormat": "{{destination_workload}} p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "thresholds": {
+            "steps": [
+              { "value": 0, "color": "green" },
+              { "value": 200, "color": "yellow" },
+              { "value": 500, "color": "red" }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Canary Health Score",
+      "type": "gauge",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "canary:request_success_rate:5m{destination_workload=\"backend-v2\"}",
+          "legendFormat": "v2 success rate"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "steps": [
+              { "value": 0,    "color": "red" },
+              { "value": 0.90, "color": "yellow" },
+              { "value": 0.95, "color": "green" }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

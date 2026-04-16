@@ -1,0 +1,61 @@
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: backend
+  namespace: canary-demo
+spec:
+  host: backend    # Matches the Service name
+
+  # mTLS between all services — zero-trust
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL    # Envoy sidecars handle cert rotation automatically
+
+    # Circuit breaker — stop routing to unhealthy pods
+    outlierDetection:
+      # Eject pod if it returns 5xx 5 times in 30s
+      consecutiveGatewayErrors: 5
+      consecutive5xxErrors: 5
+      interval: 30s
+      baseEjectionTime: 30s     # Eject for 30s, doubles each time up to maxEjectionPercent
+      maxEjectionPercent: 50    # Never eject more than half the pool
+      minHealthPercent: 30      # Stop ejecting if fewer than 30% remain healthy
+
+    # Retry policy
+    retries:
+      attempts: 3
+      perTryTimeout: 2s
+      retryOn: "gateway-error,connect-failure,retriable-4xx"
+
+  # Subsets map to pod label selectors
+  subsets:
+    - name: v1
+      labels:
+        version: v1
+      trafficPolicy:
+        connectionPool:
+          http:
+            http1MaxPendingRequests: 100
+            http2MaxRequests: 1000
+
+    - name: v2
+      labels:
+        version: v2
+      trafficPolicy:
+        connectionPool:
+          http:
+            http1MaxPendingRequests: 20    # Smaller pool for canary
+            http2MaxRequests: 200
+
+---
+# DestinationRule for frontend (mTLS only)
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: frontend
+  namespace: canary-demo
+spec:
+  host: frontend
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL

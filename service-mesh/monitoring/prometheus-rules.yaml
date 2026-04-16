@@ -1,0 +1,269 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: canary-demo-alerts
+  namespace: canary-demo
+  labels:
+    # Matches Prometheus Operator selector
+    prometheus: kube-prometheus
+    role: alert-rules
+spec:
+  groups:
+    # ── Canary health alerts ────────────────────────────────────────────────
+    - name: canary.health
+      interval: 30s
+      rules:
+        # Alert: canary error rate too high → auto-rollback candidate
+        - alert: CanaryHighErrorRate
+          expr: |
+            sum(rate(istio_requests_total{
+              destination_workload="backend-v2",
+              response_code=~"5..",
+              namespace="canary-demo"
+            }[5m]))
+            /
+            sum(rate(istio_requests_total{
+              destination_workload="backend-v2",
+              namespace="canary-demo"
+            }[5m]))
+            > 0.05
+          for: 2m
+          labels:
+            severity: critical
+            component: canary
+            action: rollback
+          annotations:
+            summary: "Canary v2 error rate {{ $value | humanizePercentage }} exceeds 5%"
+            description: |
+              Backend v2 (canary) is returning errors at {{ $value | humanizePercentage }}.
+              Threshold: 5%. Duration: 2m.
+              ROLLBACK: kubectl apply -f istio/virtual-service-rollback.yaml -n canary-demo
+
+        # Alert: canary p99 latency degraded
+        - alert: CanaryHighLatency
+          expr: |
+            histogram_quantile(0.99,
+              sum(rate(istio_request_duration_milliseconds_bucket{
+                destination_workload="backend-v2",
+                namespace="canary-demo"
+              }[5m])) by (le)
+            ) > 500
+          for: 5m
+          labels:
+            severity: warning
+            component: canary
+            action: investigate
+          annotations:
+            summary: "Canary v2 p99 latency {{ $value }}ms exceeds 500ms"
+            description: |
+              Backend v2 p99 latency has been above 500ms for 5 minutes.
+              Current: {{ $value }}ms. May indicate regression in new feature.
+
+        # Alert: v1 stable degraded (not canary-related)
+        - alert: StableBackendDegraded
+          expr: |
+            sum(rate(istio_requests_total{
+              destination_workload="backend-v1",
+              response_code=~"5..",
+              namespace="canary-demo"
+            }[5m]))
+            /
+            sum(rate(istio_requests_total{
+              destination_workload="backend-v1",
+              namespace="canary-demo"
+            }[5m]))
+            > 0.01
+          for: 3m
+          labels:
+            severity: warning
+            component: stable
+          annotations:
+            summary: "Stable backend v1 error rate {{ $value | humanizePercentage }}"
+            description: "Stable backend v1 has elevated errors — not canary related."
+
+        # Alert: no traffic reaching canary at all (misconfiguration)
+        - alert: CanaryNoTraffic
+          expr: |
+            sum(rate(istio_requests_total{
+              destination_workload="backend-v2",
+              namespace="canary-demo"
+            }[5m])) == 0
+          for: 10m
+          labels:
+            severity: warning
+            component: canary
+          annotations:
+            summary: "No traffic reaching canary v2 for 10 minutes"
+            description: "Check VirtualService weight configuration."
+
+    # ── SLO recording rules ─────────────────────────────────────────────────
+    - name: canary.slo
+      interval: 30s
+      rules:
+        # Request success rate (1 - error rate) per version
+        - record: canary:request_success_rate:5m
+          expr: |
+            1 - (
+              sum by (destination_workload) (
+                rate(istio_requests_total{
+                  namespace="canary-demo",
+                  response_code=~"5.."
+                }[5m])
+              )
+              /
+              sum by (destination_workload) (
+                rate(istio_requests_total{namespace="canary-demo"}[5m])
+              )
+            )
+
+        # p50/p95/p99 latency per version
+        - record: canary:request_duration_p99:5m
+          expr: |
+            histogram_quantile(0.99,
+              sum by (destination_workload, le) (
+                rate(istio_request_duration_milliseconds_bucket{namespace="canary-demo"}[5m])
+              )
+            )
+
+        - record: canary:request_duration_p95:5m
+          expr: |
+            histogram_quantile(0.95,
+              sum by (destination_workload, le) (
+                rate(istio_request_duration_milliseconds_bucket{namespace="canary-demo"}[5m])
+              )
+            )
+
+        # RPS per version
+        - record: canary:rps:5m
+          expr: |
+            sum by (destination_workload) (
+              rate(istio_requests_total{namespace="canary-demo"}[5m])
+            )
+
+    # ── General Kubernetes alerts ─────────────────────────────────────────────
+    - name: kubernetes.apps
+      interval: 30s
+      rules:
+        # Alert: Pod frequently restarting
+        - alert: KubePodCrashLooping
+          expr: |
+            rate(kube_pod_container_status_restarts_total{namespace="canary-demo"}[5m]) > 0.1
+          for: 15m
+          labels:
+            severity: warning
+            component: kubernetes
+          annotations:
+            summary: "Pod {{ $labels.pod }} is crash looping"
+            description: "Pod {{ $labels.pod }} in namespace {{ $labels.namespace }} has restarted {{ $value }} times in the last 5 minutes."
+
+        # Alert: Pod not ready
+        - alert: KubePodNotReady
+          expr: |
+            kube_pod_status_ready{condition="false", namespace="canary-demo"} == 1
+          for: 5m
+          labels:
+            severity: warning
+            component: kubernetes
+          annotations:
+            summary: "Pod {{ $labels.pod }} is not ready"
+            description: "Pod {{ $labels.pod }} in namespace {{ $labels.namespace }} has been in a non-ready state for more than 5 minutes."
+
+        # Alert: Deployment replicas mismatch
+        - alert: KubeDeploymentReplicasMismatch
+          expr: |
+            kube_deployment_status_replicas_available{namespace="canary-demo"}
+              !=
+            kube_deployment_status_replicas{namespace="canary-demo"}
+          for: 5m
+          labels:
+            severity: warning
+            component: kubernetes
+          annotations:
+            summary: "Deployment {{ $labels.deployment }} has mismatched replicas"
+            description: "Deployment {{ $labels.deployment }} in namespace {{ $labels.namespace }} has {{ $value }} available replicas, expected {{ $labels.replicas }}."
+
+    # ── Resource usage alerts ─────────────────────────────────────────────────
+    - name: kubernetes.resources
+      interval: 30s
+      rules:
+        # Alert: High CPU usage
+        - alert: KubeCPUOvercommit
+          expr: |
+            sum(namespace_cpu:kube_pod_container_resource_requests:sum{namespace="canary-demo"})
+              /
+            sum(kube_node_status_allocatable_cpu_cores)
+              > 1.5
+          for: 10m
+          labels:
+            severity: warning
+            component: resources
+          annotations:
+            summary: "CPU overcommit detected"
+            description: "CPU requests in namespace {{ $labels.namespace }} exceed available capacity by {{ $value | humanizePercentage }}."
+
+        # Alert: High memory usage
+        - alert: KubeMemoryOvercommit
+          expr: |
+            sum(namespace_memory:kube_pod_container_resource_requests:sum{namespace="canary-demo"})
+              /
+            sum(kube_node_status_allocatable_memory_bytes)
+              > 1.5
+          for: 10m
+          labels:
+            severity: warning
+            component: resources
+          annotations:
+            summary: "Memory overcommit detected"
+            description: "Memory requests in namespace {{ $labels.namespace }} exceed available capacity by {{ $value | humanizePercentage }}."
+
+        # Alert: Node disk pressure
+        - alert: KubeNodeDiskPressure
+          expr: |
+            kube_node_status_condition{condition="DiskPressure", status="true"} == 1
+          for: 2m
+          labels:
+            severity: critical
+            component: node
+          annotations:
+            summary: "Node {{ $labels.node }} is under disk pressure"
+            description: "Node {{ $labels.node }} has been under disk pressure for more than 2 minutes."
+
+        # Alert: Node memory pressure
+        - alert: KubeNodeMemoryPressure
+          expr: |
+            kube_node_status_condition{condition="MemoryPressure", status="true"} == 1
+          for: 2m
+          labels:
+            severity: critical
+            component: node
+          annotations:
+            summary: "Node {{ $labels.node }} is under memory pressure"
+            description: "Node {{ $labels.node }} has been under memory pressure for more than 2 minutes."
+
+    # ── Istio service mesh alerts ────────────────────────────────────────────
+    - name: istio.mesh
+      interval: 30s
+      rules:
+        # Alert: Istio proxy high memory usage
+        - alert: IstioProxyMemoryHigh
+          expr: |
+            istio_proxy_memory_bytes{namespace="canary-demo"} / istio_proxy_memory_max_bytes > 0.9
+          for: 5m
+          labels:
+            severity: warning
+            component: istio
+          annotations:
+            summary: "Istio proxy memory usage high on {{ $labels.pod }}"
+            description: "Istio proxy on pod {{ $labels.pod }} is using {{ $value | humanizePercentage }} of available memory."
+
+        # Alert: Istio pilot disconnected
+        - alert: IstioPilotDisconnected
+          expr: |
+            up{job="istiod"} == 0
+          for: 1m
+          labels:
+            severity: critical
+            component: istio
+          annotations:
+            summary: "Istio pilot disconnected"
+            description: "Istio pilot has been disconnected for more than 1 minute. Service mesh may be degraded."

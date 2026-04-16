@@ -1,0 +1,47 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: zero-touch-k8s
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: "Zero-Touch K8s GitOps Demo"
+
+  # Source repo where K8s manifests live (the config repo)
+  sourceRepos:
+    - https://github.com/OWNER/zero-touch-k8s-config.git
+
+  # Allow deploying to these namespaces only
+  destinations:
+    - namespace: zero-touch-k8s
+      server: https://kubernetes.default.svc
+    - namespace: zero-touch-k8s-dev
+      server: https://kubernetes.default.svc
+
+  # Allow all standard K8s resources + Istio types
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+
+  namespaceResourceWhitelist:
+    - group: "apps"
+      kind: Deployment
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ConfigMap
+    - group: "networking.k8s.io"
+      kind: Ingress
+    - group: "autoscaling"
+      kind: HorizontalPodAutoscaler
+
+  # Who can manage this project
+  roles:
+    - name: deploy
+      description: "Deployment role for CI/CD"
+      policies:
+        - p, proj:zero-touch-k8s:deploy, applications, sync, zero-touch-k8s/*, allow
+        - p, proj:zero-touch-k8s:deploy, applications, get,  zero-touch-k8s/*, allow
+      groups:
+        - zero-touch-k8s:deployers

@@ -1,0 +1,81 @@
+# ── Phase 1: 5% canary ────────────────────────────────────────────────────────
+# Apply this first. Monitor error rate and latency for 30 minutes.
+# If metrics look good → apply virtual-service-canary-50.yaml (50/50)
+# If metrics degrade  → apply virtual-service-rollback.yaml (100% v1)
+
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: backend
+  namespace: canary-demo
+  annotations:
+    # Track which phase of canary we're in
+    canary/phase: "5-percent"
+    canary/started: "2026-04-16T00:00:00Z"
+spec:
+  hosts:
+    - backend      # Matches K8s Service name (intra-cluster)
+
+  http:
+    # ── Header-based routing: force v2 for internal QA/testers ─────────────
+    # curl -H "X-Canary: always" http://backend/api
+    - match:
+        - headers:
+            x-canary:
+              exact: "always"
+      route:
+        - destination:
+            host: backend
+            subset: v2
+          weight: 100
+
+    # ── Header-based routing: force v1 for rollback without changing weights ─
+    - match:
+        - headers:
+            x-canary:
+              exact: "never"
+      route:
+        - destination:
+            host: backend
+            subset: v1
+          weight: 100
+
+    # ── Normal traffic: 95% v1, 5% v2 ──────────────────────────────────────
+    - route:
+        - destination:
+            host: backend
+            subset: v1
+          weight: 95
+        - destination:
+            host: backend
+            subset: v2
+          weight: 5
+
+      # Timeout: fail fast rather than queue up
+      timeout: 3s
+
+      # Retries: only retry idempotent errors, don't amplify canary traffic
+      retries:
+        attempts: 2
+        perTryTimeout: 1s
+        retryOn: "gateway-error,connect-failure"
+
+---
+# VirtualService for the Istio Gateway → frontend
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: frontend
+  namespace: canary-demo
+spec:
+  hosts:
+    - "canary-demo.example.com"
+  gateways:
+    - canary-demo-gateway
+  http:
+    - route:
+        - destination:
+            host: frontend
+            port:
+              number: 80
+      timeout: 10s

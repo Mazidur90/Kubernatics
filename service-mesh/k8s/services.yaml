@@ -1,0 +1,32 @@
+# Single Service for backend — Istio VirtualService does the traffic splitting
+# Both v1 and v2 pods match "app: backend"
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: canary-demo
+  labels:
+    app: backend
+spec:
+  selector:
+    app: backend        # Selects BOTH v1 and v2 pods
+  ports:
+    - name: http        # Istio requires named ports
+      port: 80
+      targetPort: 8080
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: canary-demo
+  labels:
+    app: frontend
+spec:
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

@@ -1,0 +1,70 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: zero-touch-k8s-dev
+
+resources:
+  - ../../base
+
+namePrefix: dev-
+
+commonLabels:
+  env: dev
+
+patches:
+  # Scale down to 1 replica in dev — saves resources
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+    target:
+      kind: Deployment
+      name: app
+
+  # Dev-specific resource limits (smaller)
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 25m
+            memory: 16Mi
+          limits:
+            cpu: 100m
+            memory: 32Mi
+    target:
+      kind: Deployment
+      name: app
+
+  # Override ingress host for dev
+  - patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: dev.app.example.com
+    target:
+      kind: Ingress
+      name: app
+
+  # HPA: min 1 replica in dev
+  - patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 3
+    target:
+      kind: HorizontalPodAutoscaler
+      name: app
+
+configMapGenerator:
+  - name: app-config
+    behavior: merge
+    literals:
+      - APP_ENV=development
+
+# CI/CD sets this via:  kustomize edit set image app=<registry>/<image>:<tag>@<digest>
+images:
+  - name: app
+    newName: ghcr.io/OWNER/zero-touch-k8s
+    newTag: latest

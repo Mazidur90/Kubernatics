@@ -1,0 +1,30 @@
+# ── Phase 3: Promote canary to 100% (v2 becomes stable) ─────────────────────
+# Apply after 50% phase validates successfully.
+# After this: scale down backend-v1 deployment to 0 replicas, then delete.
+#
+# Scale down v1:
+#   kubectl scale deployment backend-v1 --replicas=0 -n canary-demo
+#
+# Then delete this VS and rename v2 to v1 in your next release.
+
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: backend
+  namespace: canary-demo
+  annotations:
+    canary/phase: "full-v2-promotion"
+spec:
+  hosts:
+    - backend
+  http:
+    - route:
+        - destination:
+            host: backend
+            subset: v2
+          weight: 100
+      timeout: 3s
+      retries:
+        attempts: 3
+        perTryTimeout: 1s
+        retryOn: "gateway-error,connect-failure"
